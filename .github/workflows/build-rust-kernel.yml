@@ -1,0 +1,192 @@
+name: Build Android Rust Kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "What to build: all, evcxr, or rustc"
+        required: false
+        default: "all"
+      rust_version:
+        description: "Rust source version for rustc+cargo"
+        required: false
+        default: "1.85.0"
+
+jobs:
+  build-evcxr:
+    if: ${{ github.event.inputs.mode == 'all' || github.event.inputs.mode == 'evcxr' || github.event.inputs.mode == '' }}
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_API: "26"
+    steps:
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config cmake ninja-build
+
+      - name: Set up Rust for aarch64-linux-android
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Configure NDK linker wrappers
+        run: |
+          TOOLCHAIN="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+          CC_BIN="$TOOLCHAIN/bin/aarch64-linux-android${ANDROID_API}-clang"
+          CXX_BIN="$TOOLCHAIN/bin/aarch64-linux-android${ANDROID_API}-clang++"
+          cat <<EOF > /tmp/aarch64-linux-android-clang
+          #!/usr/bin/env python3
+          import os, sys
+          args = [a for a in sys.argv[1:] if a != "-lgcc"]
+          os.execv("$CC_BIN", ["$CC_BIN", "-mno-outline-atomics", *args])
+          EOF
+          cat <<EOF > /tmp/aarch64-linux-android-clang++
+          #!/usr/bin/env python3
+          import os, sys
+          args = [a for a in sys.argv[1:] if a != "-lgcc"]
+          os.execv("$CXX_BIN", ["$CXX_BIN", "-mno-outline-atomics", *args])
+          EOF
+          chmod +x /tmp/aarch64-linux-android-clang /tmp/aarch64-linux-android-clang++
+          echo "TOOLCHAIN=$TOOLCHAIN" >> $GITHUB_ENV
+
+      - name: Build evcxr_jupyter for aarch64-linux-android
+        run: |
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="/tmp/aarch64-linux-android-clang"
+          export CC_aarch64_linux_android="/tmp/aarch64-linux-android-clang"
+          export CXX_aarch64_linux_android="/tmp/aarch64-linux-android-clang++"
+          export AR_aarch64_linux_android="$TOOLCHAIN/bin/llvm-ar"
+          export RANLIB_aarch64_linux_android="$TOOLCHAIN/bin/llvm-ranlib"
+          cargo install evcxr_jupyter --locked --target aarch64-linux-android --root "$HOME/evcxr-out"
+          "$TOOLCHAIN/bin/llvm-strip" "$HOME/evcxr-out/bin/evcxr_jupyter"
+          file "$HOME/evcxr-out/bin/evcxr_jupyter"
+
+      - name: Upload evcxr_jupyter artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: evcxr_jupyter-aarch64-android
+          path: ~/evcxr-out/bin/evcxr_jupyter
+
+  build-rustc-cargo:
+    if: ${{ github.event.inputs.mode == 'all' || github.event.inputs.mode == 'rustc' || github.event.inputs.mode == '' }}
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_API: "26"
+      RUST_VER: ${{ github.event.inputs.rust_version || '1.85.0' }}
+    steps:
+      - name: Free disk space on runner
+        run: |
+          df -h
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /usr/local/share/boost \
+            /usr/local/share/powershell \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/lib/android/sdk/platforms \
+            /usr/local/lib/android/sdk/system-images \
+            /usr/local/lib/android/sdk/extras || true
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config curl xz-utils python3 git
+
+      - name: Build static OpenSSL for cargo
+        run: |
+          OPENSSL_VER="3.4.1"
+          TOOLCHAIN="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          export PATH="$TOOLCHAIN/bin:$PATH"
+          mkdir -p /tmp/openssl-build "$HOME/android-openssl"
+          cd /tmp/openssl-build
+          curl -fSL --retry 3 "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VER}/openssl-${OPENSSL_VER}.tar.gz" -o openssl.tar.gz
+          tar -xzf openssl.tar.gz
+          cd "openssl-${OPENSSL_VER}"
+          ./Configure android-arm64 -D__ANDROID_API__="${ANDROID_API}" --prefix="$HOME/android-openssl" no-shared no-tests
+          make -j"$(nproc)"
+          make install_sw
+          echo "TOOLCHAIN=$TOOLCHAIN" >> $GITHUB_ENV
+
+      - name: Prepare NDK linker wrappers and download Rust source
+        run: |
+          CC_BIN="$TOOLCHAIN/bin/aarch64-linux-android${ANDROID_API}-clang"
+          CXX_BIN="$TOOLCHAIN/bin/aarch64-linux-android${ANDROID_API}-clang++"
+          cat <<EOF > /tmp/aarch64-linux-android-clang
+          #!/usr/bin/env python3
+          import os, sys
+          args = [a for a in sys.argv[1:] if a != "-lgcc"]
+          os.execv("$CC_BIN", ["$CC_BIN", "-mno-outline-atomics", *args])
+          EOF
+          cat <<EOF > /tmp/aarch64-linux-android-clang++
+          #!/usr/bin/env python3
+          import os, sys
+          args = [a for a in sys.argv[1:] if a != "-lgcc"]
+          os.execv("$CXX_BIN", ["$CXX_BIN", "-mno-outline-atomics", *args])
+          EOF
+          chmod +x /tmp/aarch64-linux-android-clang /tmp/aarch64-linux-android-clang++
+
+          mkdir -p /tmp/rust-src
+          cd /tmp/rust-src
+          curl -fSL --retry 3 "https://static.rust-lang.org/dist/rustc-${RUST_VER}-src.tar.xz" -o rustc-src.tar.xz
+          tar -xf rustc-src.tar.xz
+          rm -f rustc-src.tar.xz
+
+      - name: Configure and build rustc + cargo for aarch64-linux-android
+        run: |
+          cd "/tmp/rust-src/rustc-${RUST_VER}-src"
+          mkdir -p "$HOME/rust-android-dist"
+          cat <<EOF > config.toml
+          [build]
+          build = "x86_64-unknown-linux-gnu"
+          host = ["aarch64-linux-android"]
+          target = ["aarch64-linux-android"]
+          docs = false
+          extended = true
+          tools = ["cargo"]
+          cargo-native-static = true
+
+          [install]
+          prefix = "/usr"
+          sysconfdir = "etc"
+
+          [llvm]
+          targets = "AArch64"
+          link-jobs = 1
+          optimize = true
+          assertions = false
+          static-libstdcpp = true
+
+          [rust]
+          optimize = true
+          debuginfo-level = 0
+          debuginfo-level-std = 0
+          lld = false
+          jemalloc = false
+
+          [target.aarch64-linux-android]
+          cc = "/tmp/aarch64-linux-android-clang"
+          cxx = "/tmp/aarch64-linux-android-clang++"
+          ar = "$TOOLCHAIN/bin/llvm-ar"
+          ranlib = "$TOOLCHAIN/bin/llvm-ranlib"
+          linker = "/tmp/aarch64-linux-android-clang"
+          EOF
+
+          export OPENSSL_DIR="$HOME/android-openssl"
+          export OPENSSL_STATIC=1
+          export AARCH64_LINUX_ANDROID_OPENSSL_DIR="$HOME/android-openssl"
+          export AARCH64_LINUX_ANDROID_OPENSSL_STATIC=1
+          export DESTDIR="$HOME/rust-android-dist"
+          python3 x.py install -j 2
+
+      - name: Package and upload rustc + cargo artifact
+        run: |
+          cd "$HOME/rust-android-dist"
+          tar -czf "$HOME/rust-${RUST_VER}-aarch64-linux-android.tar.gz" .
+          ls -lh "$HOME/rust-${RUST_VER}-aarch64-linux-android.tar.gz"
+
+      - name: Upload Rust Android toolchain artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-toolchain-aarch64-android
+          path: ~/rust-*-aarch64-linux-android.tar.gz
