@@ -151,6 +151,7 @@ jobs:
           sysconfdir = "etc"
 
           [llvm]
+          download-ci-llvm = false
           targets = "AArch64"
           link-jobs = 1
           optimize = true
