@@ -40,20 +40,42 @@ jobs:
           import os, sys
           args = [a for a in sys.argv[1:] if a != "-lgcc"]
           extra = ["-mno-outline-atomics"]
+          tail = []
           if "-c" not in args and "-E" not in args and "-S" not in args:
               extra.append("-L$API_LIB")
-          os.execv("$CC_BIN", ["$CC_BIN", *extra, *args])
+              tail = ["-Wl,-Bstatic", "-lc++_static", "-lc++abi", "-Wl,-Bdynamic", "-lm", "-lc", "-ldl"]
+          os.execv("$CC_BIN", ["$CC_BIN", *extra, *args, *tail])
           EOF
           cat <<EOF > /tmp/aarch64-linux-android-clang++
           #!/usr/bin/env python3
           import os, sys
           args = [a for a in sys.argv[1:] if a != "-lgcc"]
           extra = ["-mno-outline-atomics"]
+          tail = []
           if "-c" not in args and "-E" not in args and "-S" not in args:
               extra.append("-L$API_LIB")
-          os.execv("$CXX_BIN", ["$CXX_BIN", *extra, *args])
+              tail = ["-Wl,-Bstatic", "-lc++_static", "-lc++abi", "-Wl,-Bdynamic", "-lm", "-lc", "-ldl"]
+          os.execv("$CXX_BIN", ["$CXX_BIN", *extra, *args, *tail])
           EOF
           chmod +x /tmp/aarch64-linux-android-clang /tmp/aarch64-linux-android-clang++
+
+          cat <<'EOF' > /tmp/test_link.cpp
+          #include <iostream>
+          #include <unistd.h>
+          extern "C" void test_fn() {
+              syncfs(0);
+              std::cerr << "ok" << std::endl;
+          }
+          EOF
+          cat <<'EOF' > /tmp/test_main.c
+          extern void test_fn();
+          int main() { test_fn(); return 0; }
+          EOF
+          /tmp/aarch64-linux-android-clang++ -fPIC -c /tmp/test_link.cpp -o /tmp/test_link.o
+          /tmp/aarch64-linux-android-clang -shared /tmp/test_link.o -o /tmp/libtest_link.so -nodefaultlibs
+          /tmp/aarch64-linux-android-clang -c /tmp/test_main.c -o /tmp/test_main.o
+          /tmp/aarch64-linux-android-clang /tmp/test_main.o /tmp/libtest_link.so -o /tmp/test_main -nodefaultlibs -Wl,--no-allow-shlib-undefined
+          rm -f /tmp/test_link.cpp /tmp/test_main.c /tmp/test_link.o /tmp/libtest_link.so /tmp/test_main.o /tmp/test_main
           echo "TOOLCHAIN=$TOOLCHAIN" >> $GITHUB_ENV
 
       - name: Build evcxr_jupyter for aarch64-linux-android
@@ -77,7 +99,7 @@ jobs:
     if: ${{ github.event.inputs.mode == 'all' || github.event.inputs.mode == 'rustc' || github.event.inputs.mode == '' }}
     runs-on: ubuntu-latest
     env:
-      ANDROID_API: "26"
+      ANDROID_API: "28"
       RUST_VER: ${{ github.event.inputs.rust_version || '1.85.0' }}
     steps:
       - name: Free disk space on runner
@@ -125,20 +147,42 @@ jobs:
           import os, sys
           args = [a for a in sys.argv[1:] if a != "-lgcc"]
           extra = ["-mno-outline-atomics"]
+          tail = []
           if "-c" not in args and "-E" not in args and "-S" not in args:
               extra.append("-L$API_LIB")
-          os.execv("$CC_BIN", ["$CC_BIN", *extra, *args])
+              tail = ["-Wl,-Bstatic", "-lc++_static", "-lc++abi", "-Wl,-Bdynamic", "-lm", "-lc", "-ldl"]
+          os.execv("$CC_BIN", ["$CC_BIN", *extra, *args, *tail])
           EOF
           cat <<EOF > /tmp/aarch64-linux-android-clang++
           #!/usr/bin/env python3
           import os, sys
           args = [a for a in sys.argv[1:] if a != "-lgcc"]
           extra = ["-mno-outline-atomics"]
+          tail = []
           if "-c" not in args and "-E" not in args and "-S" not in args:
               extra.append("-L$API_LIB")
-          os.execv("$CXX_BIN", ["$CXX_BIN", *extra, *args])
+              tail = ["-Wl,-Bstatic", "-lc++_static", "-lc++abi", "-Wl,-Bdynamic", "-lm", "-lc", "-ldl"]
+          os.execv("$CXX_BIN", ["$CXX_BIN", *extra, *args, *tail])
           EOF
           chmod +x /tmp/aarch64-linux-android-clang /tmp/aarch64-linux-android-clang++
+
+          cat <<'EOF' > /tmp/test_link.cpp
+          #include <iostream>
+          #include <unistd.h>
+          extern "C" void test_fn() {
+              syncfs(0);
+              std::cerr << "ok" << std::endl;
+          }
+          EOF
+          cat <<'EOF' > /tmp/test_main.c
+          extern void test_fn();
+          int main() { test_fn(); return 0; }
+          EOF
+          /tmp/aarch64-linux-android-clang++ -fPIC -c /tmp/test_link.cpp -o /tmp/test_link.o
+          /tmp/aarch64-linux-android-clang -shared /tmp/test_link.o -o /tmp/libtest_link.so -nodefaultlibs
+          /tmp/aarch64-linux-android-clang -c /tmp/test_main.c -o /tmp/test_main.o
+          /tmp/aarch64-linux-android-clang /tmp/test_main.o /tmp/libtest_link.so -o /tmp/test_main -nodefaultlibs -Wl,--no-allow-shlib-undefined
+          rm -f /tmp/test_link.cpp /tmp/test_main.c /tmp/test_link.o /tmp/libtest_link.so /tmp/test_main.o /tmp/test_main
 
           mkdir -p /tmp/rust-src
           cd /tmp/rust-src
