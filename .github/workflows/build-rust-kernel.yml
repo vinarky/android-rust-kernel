@@ -152,7 +152,7 @@ jobs:
 
           [llvm]
           download-ci-llvm = false
-          targets = "AArch64"
+          targets = "X86;AArch64"
           link-jobs = 1
           optimize = true
           assertions = false
