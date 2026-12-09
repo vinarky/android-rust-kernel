@@ -7,8 +7,8 @@ jobs:
   build-clang-sysroot:
     runs-on: ubuntu-latest
     env:
-      ANDROID_API: "26"
-      LLVM_VER: "19.1.7"
+      ANDROID_API: "28"
+      LLVM_VER: "23.1.7"
 
     steps:
       - name: Free disk space on runner
