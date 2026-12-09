@@ -1,0 +1,47 @@
+name: Publish Android Rust/Clang Releases
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Workflow run ID"
+        required: true
+      artifact_name:
+        description: "Artifact name"
+        required: true
+      tag:
+        description: "Release tag"
+        required: true
+      title:
+        description: "Release title"
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifact from run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          gh run download "${{ github.event.inputs.run_id }}" -R "${{ github.repository }}" -n "${{ github.event.inputs.artifact_name }}" -D dist
+          ls -lh dist
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.inputs.tag }}"
+          if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber -R "${{ github.repository }}"
+          else
+            gh release create "$TAG" dist/* \
+              -R "${{ github.repository }}" \
+              --title "${{ github.event.inputs.title }}" \
+              --notes "Cross-compiled for aarch64-linux-android (API 28+)."
+          fi
