@@ -17,7 +17,7 @@ jobs:
     if: ${{ github.event.inputs.mode == 'all' || github.event.inputs.mode == 'evcxr' || github.event.inputs.mode == '' }}
     runs-on: ubuntu-latest
     env:
-      ANDROID_API: "26"
+      ANDROID_API: "28"
     steps:
       - name: Install host dependencies
         run: |
@@ -36,15 +36,21 @@ jobs:
           CXX_BIN="$TOOLCHAIN/bin/aarch64-linux-android${ANDROID_API}-clang++"
           API_LIB="$TOOLCHAIN/sysroot/usr/lib/aarch64-linux-android/${ANDROID_API}"
           RT_LIB="$($CC_BIN --print-libgcc-file-name)"
+          cat <<'EOF' > /tmp/android_ndk_compat.c
+          #include <stdlib.h>
+          __attribute__((weak)) void async_safe_fatal_no_abort(const char *fmt, ...) { (void)fmt; abort(); }
+          EOF
+          "$CC_BIN" -fPIC -c /tmp/android_ndk_compat.c -o /tmp/android_ndk_compat.o
+          rm -f /tmp/android_ndk_compat.c
           cat <<EOF > /tmp/aarch64-linux-android-clang
           #!/usr/bin/env python3
           import os, sys
           args = [a for a in sys.argv[1:] if a != "-lgcc"]
           extra = ["-mno-outline-atomics"]
           tail = []
-          if "-c" not in args and "-E" not in args and "-S" not in args:
+          if "-c" not in args and "-E" not in args and "-S" not in args and "-r" not in args:
               extra.append("-L$API_LIB")
-              tail = ["-Wl,-Bstatic", "-lc++_static", "-lc++abi", "-lunwind", "$RT_LIB", "-Wl,-Bdynamic", "-lm", "-lc", "-ldl"]
+              tail = ["/tmp/android_ndk_compat.o", "-Wl,--allow-shlib-undefined", "-Wl,-Bstatic", "-lc++_static", "-lc++abi", "-lunwind", "$RT_LIB", "-Wl,-Bdynamic", "-lm", "-lc", "-ldl"]
           os.execv("$CC_BIN", ["$CC_BIN", *extra, *args, *tail])
           EOF
           cat <<EOF > /tmp/aarch64-linux-android-clang++
@@ -53,9 +59,9 @@ jobs:
           args = [a for a in sys.argv[1:] if a != "-lgcc"]
           extra = ["-mno-outline-atomics"]
           tail = []
-          if "-c" not in args and "-E" not in args and "-S" not in args:
+          if "-c" not in args and "-E" not in args and "-S" not in args and "-r" not in args:
               extra.append("-L$API_LIB")
-              tail = ["-Wl,-Bstatic", "-lc++_static", "-lc++abi", "-lunwind", "$RT_LIB", "-Wl,-Bdynamic", "-lm", "-lc", "-ldl"]
+              tail = ["/tmp/android_ndk_compat.o", "-Wl,--allow-shlib-undefined", "-Wl,-Bstatic", "-lc++_static", "-lc++abi", "-lunwind", "$RT_LIB", "-Wl,-Bdynamic", "-lm", "-lc", "-ldl"]
           os.execv("$CXX_BIN", ["$CXX_BIN", *extra, *args, *tail])
           EOF
           chmod +x /tmp/aarch64-linux-android-clang /tmp/aarch64-linux-android-clang++
@@ -160,15 +166,21 @@ jobs:
           CXX_BIN="$TOOLCHAIN/bin/aarch64-linux-android${ANDROID_API}-clang++"
           API_LIB="$TOOLCHAIN/sysroot/usr/lib/aarch64-linux-android/${ANDROID_API}"
           RT_LIB="$($CC_BIN --print-libgcc-file-name)"
+          cat <<'EOF' > /tmp/android_ndk_compat.c
+          #include <stdlib.h>
+          __attribute__((weak)) void async_safe_fatal_no_abort(const char *fmt, ...) { (void)fmt; abort(); }
+          EOF
+          "$CC_BIN" -fPIC -c /tmp/android_ndk_compat.c -o /tmp/android_ndk_compat.o
+          rm -f /tmp/android_ndk_compat.c
           cat <<EOF > /tmp/aarch64-linux-android-clang
           #!/usr/bin/env python3
           import os, sys
           args = [a for a in sys.argv[1:] if a != "-lgcc"]
           extra = ["-mno-outline-atomics"]
           tail = []
-          if "-c" not in args and "-E" not in args and "-S" not in args:
+          if "-c" not in args and "-E" not in args and "-S" not in args and "-r" not in args:
               extra.append("-L$API_LIB")
-              tail = ["-Wl,-Bstatic", "-lc++_static", "-lc++abi", "-lunwind", "$RT_LIB", "-Wl,-Bdynamic", "-lm", "-lc", "-ldl"]
+              tail = ["/tmp/android_ndk_compat.o", "-Wl,--allow-shlib-undefined", "-Wl,-Bstatic", "-lc++_static", "-lc++abi", "-lunwind", "$RT_LIB", "-Wl,-Bdynamic", "-lm", "-lc", "-ldl"]
           os.execv("$CC_BIN", ["$CC_BIN", *extra, *args, *tail])
           EOF
           cat <<EOF > /tmp/aarch64-linux-android-clang++
@@ -177,9 +189,9 @@ jobs:
           args = [a for a in sys.argv[1:] if a != "-lgcc"]
           extra = ["-mno-outline-atomics"]
           tail = []
-          if "-c" not in args and "-E" not in args and "-S" not in args:
+          if "-c" not in args and "-E" not in args and "-S" not in args and "-r" not in args:
               extra.append("-L$API_LIB")
-              tail = ["-Wl,-Bstatic", "-lc++_static", "-lc++abi", "-lunwind", "$RT_LIB", "-Wl,-Bdynamic", "-lm", "-lc", "-ldl"]
+              tail = ["/tmp/android_ndk_compat.o", "-Wl,--allow-shlib-undefined", "-Wl,-Bstatic", "-lc++_static", "-lc++abi", "-lunwind", "$RT_LIB", "-Wl,-Bdynamic", "-lm", "-lc", "-ldl"]
           os.execv("$CXX_BIN", ["$CXX_BIN", *extra, *args, *tail])
           EOF
           chmod +x /tmp/aarch64-linux-android-clang /tmp/aarch64-linux-android-clang++
