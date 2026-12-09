@@ -10,7 +10,7 @@ on:
       rust_version:
         description: "Rust source version for rustc+cargo"
         required: false
-        default: "1.85.0"
+        default: "1.100.1"
 
 jobs:
   build-evcxr:
@@ -101,7 +101,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       ANDROID_API: "28"
-      RUST_VER: ${{ github.event.inputs.rust_version || '1.85.0' }}
+      RUST_VER: ${{ github.event.inputs.rust_version || '1.100.1' }}
     steps:
       - name: Free disk space on runner
         run: |
@@ -122,7 +122,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build pkg-config curl xz-utils python3 git
 
+      - name: Restore cached OpenSSL for cargo
+        id: cache-openssl
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/android-openssl
+          key: rust-openssl-3.4.1-api28-v1
+
       - name: Build static OpenSSL for cargo
+        if: steps.cache-openssl.outputs.cache-hit != 'true'
         run: |
           OPENSSL_VER="3.4.1"
           TOOLCHAIN="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64"
@@ -136,10 +144,18 @@ jobs:
           ./Configure android-arm64 -D__ANDROID_API__="${ANDROID_API}" --prefix="$HOME/android-openssl" no-shared no-tests
           make -j"$(nproc)"
           make install_sw
-          echo "TOOLCHAIN=$TOOLCHAIN" >> $GITHUB_ENV
+
+      - name: Save OpenSSL cache
+        if: always() && steps.cache-openssl.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/android-openssl
+          key: rust-openssl-3.4.1-api28-v1
 
       - name: Prepare NDK linker wrappers and download Rust source
         run: |
+          TOOLCHAIN="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+          echo "TOOLCHAIN=$TOOLCHAIN" >> $GITHUB_ENV
           CC_BIN="$TOOLCHAIN/bin/aarch64-linux-android${ANDROID_API}-clang"
           CXX_BIN="$TOOLCHAIN/bin/aarch64-linux-android${ANDROID_API}-clang++"
           API_LIB="$TOOLCHAIN/sysroot/usr/lib/aarch64-linux-android/${ANDROID_API}"
@@ -184,13 +200,29 @@ jobs:
           /tmp/aarch64-linux-android-clang -shared /tmp/test_link.o -o /tmp/libtest_link.so -nodefaultlibs
           /tmp/aarch64-linux-android-clang -c /tmp/test_main.c -o /tmp/test_main.o
           /tmp/aarch64-linux-android-clang /tmp/test_main.o /tmp/libtest_link.so -o /tmp/test_main -nodefaultlibs -Wl,--no-allow-shlib-undefined
-          rm -f /tmp/test_link.cpp /tmp/test_main.c /tmp/test_link.o /tmp/libtest_link.so /tmp/test_main.o /tmp/test_main
+          cat <<'EOF' > /tmp/test_ssl.c
+          #include <openssl/ssl.h>
+          int main() { SSL_library_init(); return 0; }
+          EOF
+          /tmp/aarch64-linux-android-clang -I"$HOME/android-openssl/include" /tmp/test_ssl.c -L"$HOME/android-openssl/lib" -lssl -lcrypto -nodefaultlibs -o /tmp/test_ssl
+          rm -f /tmp/test_link.cpp /tmp/test_main.c /tmp/test_link.o /tmp/libtest_link.so /tmp/test_main.o /tmp/test_main /tmp/test_ssl.c /tmp/test_ssl
 
           mkdir -p /tmp/rust-src
           cd /tmp/rust-src
           curl -fSL --retry 3 "https://static.rust-lang.org/dist/rustc-${RUST_VER}-src.tar.xz" -o rustc-src.tar.xz
           tar -xf rustc-src.tar.xz
           rm -f rustc-src.tar.xz
+
+      - name: Restore cached LLVM & Cargo for Rust
+        id: cache-rust-llvm
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            /tmp/rust-src/rustc-${{ env.RUST_VER }}-src/build/x86_64-unknown-linux-gnu/llvm
+            /tmp/rust-src/rustc-${{ env.RUST_VER }}-src/build/aarch64-linux-android/llvm
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: rust-llvm-cargo-${{ env.RUST_VER }}-api28-v1
 
       - name: Configure and build rustc + cargo for aarch64-linux-android
         run: |
@@ -242,6 +274,17 @@ jobs:
 
           mkdir -p "$HOME/rust-android-dist/usr/lib/rustlib/src/rust"
           cp -a library "$HOME/rust-android-dist/usr/lib/rustlib/src/rust/"
+
+      - name: Save LLVM & Cargo cache for Rust
+        if: always() && steps.cache-rust-llvm.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            /tmp/rust-src/rustc-${{ env.RUST_VER }}-src/build/x86_64-unknown-linux-gnu/llvm
+            /tmp/rust-src/rustc-${{ env.RUST_VER }}-src/build/aarch64-linux-android/llvm
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: rust-llvm-cargo-${{ env.RUST_VER }}-api28-v1
 
       - name: Package and upload rustc + cargo artifact
         run: |
