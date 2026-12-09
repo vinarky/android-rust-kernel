@@ -34,17 +34,24 @@ jobs:
           TOOLCHAIN="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64"
           CC_BIN="$TOOLCHAIN/bin/aarch64-linux-android${ANDROID_API}-clang"
           CXX_BIN="$TOOLCHAIN/bin/aarch64-linux-android${ANDROID_API}-clang++"
+          API_LIB="$TOOLCHAIN/sysroot/usr/lib/aarch64-linux-android/${ANDROID_API}"
           cat <<EOF > /tmp/aarch64-linux-android-clang
           #!/usr/bin/env python3
           import os, sys
           args = [a for a in sys.argv[1:] if a != "-lgcc"]
-          os.execv("$CC_BIN", ["$CC_BIN", "-mno-outline-atomics", *args])
+          extra = ["-mno-outline-atomics"]
+          if "-c" not in args and "-E" not in args and "-S" not in args:
+              extra.append("-L$API_LIB")
+          os.execv("$CC_BIN", ["$CC_BIN", *extra, *args])
           EOF
           cat <<EOF > /tmp/aarch64-linux-android-clang++
           #!/usr/bin/env python3
           import os, sys
           args = [a for a in sys.argv[1:] if a != "-lgcc"]
-          os.execv("$CXX_BIN", ["$CXX_BIN", "-mno-outline-atomics", *args])
+          extra = ["-mno-outline-atomics"]
+          if "-c" not in args and "-E" not in args and "-S" not in args:
+              extra.append("-L$API_LIB")
+          os.execv("$CXX_BIN", ["$CXX_BIN", *extra, *args])
           EOF
           chmod +x /tmp/aarch64-linux-android-clang /tmp/aarch64-linux-android-clang++
           echo "TOOLCHAIN=$TOOLCHAIN" >> $GITHUB_ENV
@@ -112,17 +119,24 @@ jobs:
         run: |
           CC_BIN="$TOOLCHAIN/bin/aarch64-linux-android${ANDROID_API}-clang"
           CXX_BIN="$TOOLCHAIN/bin/aarch64-linux-android${ANDROID_API}-clang++"
+          API_LIB="$TOOLCHAIN/sysroot/usr/lib/aarch64-linux-android/${ANDROID_API}"
           cat <<EOF > /tmp/aarch64-linux-android-clang
           #!/usr/bin/env python3
           import os, sys
           args = [a for a in sys.argv[1:] if a != "-lgcc"]
-          os.execv("$CC_BIN", ["$CC_BIN", "-mno-outline-atomics", *args])
+          extra = ["-mno-outline-atomics"]
+          if "-c" not in args and "-E" not in args and "-S" not in args:
+              extra.append("-L$API_LIB")
+          os.execv("$CC_BIN", ["$CC_BIN", *extra, *args])
           EOF
           cat <<EOF > /tmp/aarch64-linux-android-clang++
           #!/usr/bin/env python3
           import os, sys
           args = [a for a in sys.argv[1:] if a != "-lgcc"]
-          os.execv("$CXX_BIN", ["$CXX_BIN", "-mno-outline-atomics", *args])
+          extra = ["-mno-outline-atomics"]
+          if "-c" not in args and "-E" not in args and "-S" not in args:
+              extra.append("-L$API_LIB")
+          os.execv("$CXX_BIN", ["$CXX_BIN", *extra, *args])
           EOF
           chmod +x /tmp/aarch64-linux-android-clang /tmp/aarch64-linux-android-clang++
 
