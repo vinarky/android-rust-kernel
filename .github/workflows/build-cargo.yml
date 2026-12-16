@@ -121,7 +121,8 @@ jobs:
           export RUSTFLAGS="-L $DEPS/lib -L $HOME/android-openssl/lib -l static=curl -l static=ssl -l static=crypto -l static=z"
 
           cargo build --release --target aarch64-linux-android --manifest-path src/tools/cargo/Cargo.toml
-          cp "target/aarch64-linux-android/release/cargo" "$HOME/cargo-out/cargo"
+          CARGO_BIN="$(find src/tools/cargo/target target -type f -name cargo -path '*/aarch64-linux-android/release/cargo' 2>/dev/null | head -n1)"
+          cp "$CARGO_BIN" "$HOME/cargo-out/cargo"
           "$TOOLCHAIN/bin/llvm-strip" "$HOME/cargo-out/cargo"
           file "$HOME/cargo-out/cargo"
           ls -lh "$HOME/cargo-out/cargo"
