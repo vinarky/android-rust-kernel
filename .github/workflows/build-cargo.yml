@@ -1,0 +1,150 @@
+name: Build Android Cargo Only
+
+on:
+  workflow_dispatch:
+    inputs:
+      rust_version:
+        description: "Rust source version"
+        required: false
+        default: "1.100.1"
+
+permissions:
+  contents: write
+
+jobs:
+  build-cargo:
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_API: "28"
+      RUST_VER: ${{ github.event.inputs.rust_version || '1.100.1' }}
+      CURL_VER: "8.23.0"
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config curl xz-utils python3 file
+
+      - name: Set up Rust for aarch64-linux-android
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Restore cached OpenSSL
+        id: cache-openssl
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/android-openssl
+          key: rust-openssl-3.4.1-api28-v1
+
+      - name: Build static OpenSSL if missing
+        if: steps.cache-openssl.outputs.cache-hit != 'true'
+        run: |
+          TOOLCHAIN="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          export PATH="$TOOLCHAIN/bin:$PATH"
+          mkdir -p /tmp/openssl-build "$HOME/android-openssl"
+          cd /tmp/openssl-build
+          curl -fSL --retry 3 "https://github.com/openssl/openssl/releases/download/openssl-3.4.1/openssl-3.4.1.tar.gz" -o openssl.tar.gz
+          tar -xzf openssl.tar.gz && cd openssl-3.4.1
+          ./Configure android-arm64 -D__ANDROID_API__="${ANDROID_API}" --prefix="$HOME/android-openssl" no-shared no-tests
+          make -j"$(nproc)" && make install_sw
+
+      - name: Set up NDK wrappers and build static zlib + libcurl
+        run: |
+          TOOLCHAIN="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+          CC_BIN="$TOOLCHAIN/bin/aarch64-linux-android${ANDROID_API}-clang"
+          CXX_BIN="$TOOLCHAIN/bin/aarch64-linux-android${ANDROID_API}-clang++"
+          API_LIB="$TOOLCHAIN/sysroot/usr/lib/aarch64-linux-android/${ANDROID_API}"
+          RT_LIB="$($CC_BIN --print-libgcc-file-name)"
+          cat <<EOF > /tmp/ndkc
+          #!/usr/bin/env python3
+          import os, sys
+          args = [a for a in sys.argv[1:] if a not in ("-lgcc", "-lpthread", "-lrt") and not a.startswith("--target=")]
+          extra = ["-mno-outline-atomics"]
+          tail = []
+          if "-c" not in args and "-E" not in args and "-S" not in args and "-r" not in args:
+              extra.append("-L$API_LIB")
+              tail = ["-Wl,-Bstatic", "-lc++_static", "-lc++abi", "-lunwind", "$RT_LIB", "-Wl,-Bdynamic", "-lm", "-lc", "-ldl"]
+          os.execv("$CC_BIN", ["$CC_BIN", *extra, *args, *tail])
+          EOF
+          chmod +x /tmp/ndkc
+
+          DEPS="$HOME/cargo-deps"
+          mkdir -p "$DEPS/lib/pkgconfig" /tmp/deps-src
+          export CC="/tmp/ndkc"
+          export AR="$TOOLCHAIN/bin/llvm-ar"
+          export RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
+          export CFLAGS="-O2 -fPIC -mno-outline-atomics"
+
+          cd /tmp/deps-src
+          curl -fSL --retry 3 "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz" -o zlib.tar.gz
+          tar -xzf zlib.tar.gz && cd zlib-1.3.1
+          CHOST=aarch64-linux-android ./configure --prefix="$DEPS" --static
+          make -j"$(nproc)" && make install
+
+          cd /tmp/deps-src
+          curl -fSL --retry 3 "https://github.com/curl/curl/releases/download/curl-${CURL_VER//./_}/curl-${CURL_VER}.tar.xz" -o curl.tar.xz
+          tar -xf curl.tar.xz && cd "curl-${CURL_VER}"
+          ./configure --host=aarch64-linux-android --prefix="$DEPS" --disable-shared --enable-static \
+            --with-openssl="$HOME/android-openssl" --with-zlib="$DEPS" \
+            --without-libpsl --without-libidn2 --without-brotli --without-zstd \
+            --with-ca-fallback
+          make -j"$(nproc)" && make install
+          echo "TOOLCHAIN=$TOOLCHAIN" >> $GITHUB_ENV
+
+      - name: Restore Cargo cache
+        id: cache-cargo
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: rust-cargo-only-${{ env.RUST_VER }}-api28-v1
+
+      - name: Build cargo for aarch64-linux-android
+        run: |
+          mkdir -p /tmp/rust-src "$HOME/cargo-out"
+          cd /tmp/rust-src
+          curl -fSL --retry 3 "https://static.rust-lang.org/dist/rustc-${RUST_VER}-src.tar.xz" -o rust-src.tar.xz
+          tar -xf rust-src.tar.xz
+          cd "rustc-${RUST_VER}-src"
+
+          DEPS="$HOME/cargo-deps"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="/tmp/ndkc"
+          export CC_aarch64_linux_android="/tmp/ndkc"
+          export AR_aarch64_linux_android="$TOOLCHAIN/bin/llvm-ar"
+          export OPENSSL_DIR="$HOME/android-openssl"
+          export OPENSSL_STATIC="1"
+          export PKG_CONFIG_ALLOW_CROSS="1"
+          export PKG_CONFIG_LIBDIR="$DEPS/lib/pkgconfig:$HOME/android-openssl/lib/pkgconfig"
+          export PKG_CONFIG_PATH="$PKG_CONFIG_LIBDIR"
+          export RUSTFLAGS="-L $DEPS/lib -L $HOME/android-openssl/lib -l static=curl -l static=ssl -l static=crypto -l static=z"
+
+          cargo build --release --target aarch64-linux-android --manifest-path src/tools/cargo/Cargo.toml
+          cp "target/aarch64-linux-android/release/cargo" "$HOME/cargo-out/cargo"
+          "$TOOLCHAIN/bin/llvm-strip" "$HOME/cargo-out/cargo"
+          file "$HOME/cargo-out/cargo"
+          ls -lh "$HOME/cargo-out/cargo"
+
+      - name: Save Cargo cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: rust-cargo-only-${{ env.RUST_VER }}-api28-v1
+
+      - name: Publish cargo release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="cargo-${RUST_VER}-android-arm64"
+          if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$HOME/cargo-out/cargo" --clobber -R "${{ github.repository }}"
+          else
+            gh release create "$TAG" "$HOME/cargo-out/cargo" \
+              -R "${{ github.repository }}" \
+              --title "Cargo $RUST_VER for Android ARM64" \
+              --notes "Cross-compiled Cargo $RUST_VER linked against static libcurl + OpenSSL 3.4.1 for aarch64-linux-android (API 28+)."
+          fi
